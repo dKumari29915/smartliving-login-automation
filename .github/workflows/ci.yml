@@ -1,0 +1,53 @@
+name: HugoHub QA Pipeline
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  api-and-smoke-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Java & Maven cache
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'maven'
+
+      - name: Run API tests in parallel
+        env:
+          TEST_EMAIL: ${{ secrets.TEST_EMAIL }}
+          TEST_PASSWORD: ${{ secrets.TEST_PASSWORD }}
+        run: |
+          mvn test -Dtest=SmartLivingEmailLoginApiTest \
+            -Dtest.email="$TEST_EMAIL" \
+            -Dtest.password="$TEST_PASSWORD" \
+            -Dparallel=methods -DthreadCount=4
+
+      - name: Enforce 98% Pass Rate Quality Gate
+        if: always()
+        run: |
+          python3 -c "
+          import xml.etree.ElementTree as ET, sys
+          tree = ET.parse('target/surefire-reports/testng-results.xml')
+          root = tree.getroot()
+          total = int(root.attrib.get('total', 0))
+          passed = int(root.attrib.get('passed', 0))
+          rate = (passed / total * 100) if total > 0 else 0
+          print(f'Pass rate: {rate:.2f}% ({passed}/{total})')
+          if rate < 98.0:
+              sys.exit('Quality Gate Failed: pass rate below 98%')
+          "
+
+      - name: Publish HTML test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testng-html-report
+          path: target/surefire-reports/
